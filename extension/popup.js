@@ -1,3 +1,4 @@
+import { request, watchConfig } from './lib/client.js';
 import { cloneDefaultSettings, EQ_BANDS } from './lib/settings.js';
 
 const $ = (selector) => document.querySelector(selector);
@@ -16,25 +17,20 @@ let state = null;
 let rendering = false;
 let pendingPatch = null;
 let patchFrame = null;
-let userPresets = {};
+let lastUpdate = null;
 
-async function request(type, data = {}) {
-  const response = await chrome.runtime.sendMessage({ type, ...data });
-  if (!response?.ok) throw new Error(response?.error || 'Extension request failed.');
-  return response;
-}
-
-function renderUserPresets() {
-  const current = elements.userPreset.value;
-  elements.userPreset.replaceChildren(new Option('Custom presets', ''));
-  for (const name of Object.keys(userPresets).sort((a, b) => a.localeCompare(b))) elements.userPreset.append(new Option(name, name));
-  if (userPresets[current]) elements.userPreset.value = current;
-}
-
-async function refreshUserPresets() {
-  const response = await request('GET_OPTIONS_DATA');
-  userPresets = response.config.userPresets ?? {};
-  renderUserPresets();
+function renderSavedSettings({ profiles, userPresets }) {
+  if (state?.rememberForSite && !Object.hasOwn(profiles, state.hostname)) {
+    state.rememberForSite = false;
+    elements.remember.checked = false;
+  }
+  const select = elements.userPreset;
+  const names = Object.keys(userPresets).sort((a, b) => a.localeCompare(b));
+  if (select.length === names.length + 1 && names.every((name, i) => select.options[i + 1].value === name)) return;
+  const current = select.value;
+  select.replaceChildren(new Option('Custom presets', ''));
+  for (const name of names) select.append(new Option(name, name));
+  if (Object.hasOwn(userPresets, current)) select.value = current;
 }
 
 function showError(message = '') {
@@ -52,6 +48,12 @@ function setControlsDisabled(disabled) {
 function formatDb(value) {
   const number = Number(value);
   return `${number > 0 ? '+' : ''}${number.toFixed(number % 1 ? 1 : 0)} dB`;
+}
+
+function renderToggles(s) {
+  elements.mute.setAttribute('aria-pressed', String(s.muted));
+  elements.mute.textContent = s.muted ? 'Muted' : 'Mute';
+  elements.bypass.setAttribute('aria-pressed', String(s.bypass));
 }
 
 function render(next) {
@@ -78,9 +80,7 @@ function render(next) {
   elements.ratio.value = s.compressor.ratio;
   elements.ratioValue.value = `${s.compressor.ratio}:1`;
   elements.limiter.checked = s.limiter;
-  elements.mute.setAttribute('aria-pressed', String(s.muted));
-  elements.mute.textContent = s.muted ? 'Muted' : 'Mute';
-  elements.bypass.setAttribute('aria-pressed', String(s.bypass));
+  renderToggles(s);
   elements.remember.checked = next.rememberForSite;
   elements.compressorControls.hidden = !s.compressor.enabled;
   for (const hz of EQ_BANDS) {
@@ -103,6 +103,47 @@ function resetSection(section) {
   resetters[section]?.();
 }
 
+function takePatch() {
+  if (patchFrame != null) cancelAnimationFrame(patchFrame);
+  patchFrame = null;
+  const patch = pendingPatch;
+  pendingPatch = null;
+  return patch;
+}
+
+function flushPatch() {
+  if (pendingPatch) updateTab('PATCH_TAB_SETTINGS', { patch: takePatch() });
+}
+
+function requestTab(type, data) {
+  const { tabId, hostname, captureId } = state;
+  return request(type, { ...data, origin: { tabId, hostname, captureId } });
+}
+
+// The worker serializes tab edits. Only the newest reply can repaint the mixer.
+async function updateTab(type, data) {
+  if (!state?.active) return;
+  const update = requestTab(type, data);
+  lastUpdate = update;
+  try {
+    const response = await update;
+    if (update === lastUpdate && !pendingPatch) render(response.state);
+  } catch (error) {
+    if (update === lastUpdate && !pendingPatch) {
+      // An earlier edit may have succeeded while its reply is still in flight.
+      const { state: current } = await request('GET_TAB_STATE').catch(() => ({}));
+      const sameCapture = current && current.tabId === state.tabId && current.captureId === state.captureId;
+      if (sameCapture && update === lastUpdate && !pendingPatch) render(current);
+    }
+    if (update === lastUpdate) showError(error.message);
+  } finally {
+    if (update === lastUpdate) {
+      lastUpdate = null;
+      flushPatch();
+    }
+  }
+}
+
 function schedulePatch(patch) {
   if (rendering || !state?.active) return;
   pendingPatch = {
@@ -111,22 +152,31 @@ function schedulePatch(patch) {
     eq: { ...(pendingPatch?.eq ?? {}), ...(patch.eq ?? {}) },
     compressor: { ...(pendingPatch?.compressor ?? {}), ...(patch.compressor ?? {}) },
   };
-  if (patchFrame != null) return;
-  patchFrame = requestAnimationFrame(async () => {
-    const outgoing = pendingPatch;
-    pendingPatch = null;
-    patchFrame = null;
-    try {
-      const response = await request('PATCH_TAB_SETTINGS', { patch: outgoing });
-      render(response.state);
-    } catch (error) {
-      showError(error.message);
-    }
-  });
+  if (!lastUpdate && patchFrame == null) patchFrame = requestAnimationFrame(flushPatch);
 }
+
+for (const input of $$('input[type="range"]')) input.addEventListener('change', flushPatch);
+window.addEventListener('pagehide', flushPatch);
+
+chrome.storage.session.onChanged.addListener((changes) => {
+  if (!state?.active) return;
+  const { oldValue, newValue: next } = changes[`tab:${state.tabId}`] ?? {};
+  if (!next || next.captureId !== state.captureId) return;
+  if (!next.active || next.hostname !== state.hostname) {
+    takePatch();
+    lastUpdate = null;
+    render(next);
+  } else if (oldValue?.settings.muted !== next.settings.muted || oldValue?.settings.bypass !== next.settings.bypass) {
+    // A newer edit may fail before the popup receives this successful edit's reply.
+    renderToggles(next.settings);
+  }
+});
 
 elements.power.addEventListener('click', async () => {
   showError();
+  flushPatch();
+  lastUpdate = null;
+  setControlsDisabled(true);
   elements.power.disabled = true;
   try {
     const response = await request(state?.active ? 'STOP_TAB' : 'START_TAB');
@@ -134,7 +184,7 @@ elements.power.addEventListener('click', async () => {
   } catch (error) {
     showError(error.message);
   } finally {
-    elements.power.disabled = false;
+    setControlsDisabled(!state?.active);
   }
 });
 
@@ -169,12 +219,21 @@ elements.ratio.addEventListener('input', () => {
   schedulePatch({ compressor: { ratio: Number(elements.ratio.value) }, preset: 'Custom' });
 });
 elements.limiter.addEventListener('change', () => schedulePatch({ limiter: elements.limiter.checked, preset: 'Custom' }));
-elements.mute.addEventListener('click', () => schedulePatch({ muted: !state.settings.muted }));
-elements.bypass.addEventListener('click', () => schedulePatch({ bypass: !state.settings.bypass }));
 
-for (const button of $$('[data-preset]')) button.addEventListener('click', async () => {
-  try { render((await request('APPLY_PRESET', { name: button.dataset.preset })).state); }
-  catch (error) { showError(error.message); }
+function toggleSetting(toggle) {
+  updateTab('PATCH_TAB_SETTINGS', { patch: takePatch(), toggle });
+}
+
+elements.mute.addEventListener('click', () => toggleSetting('muted'));
+elements.bypass.addEventListener('click', () => toggleSetting('bypass'));
+
+function applyPreset(name) {
+  flushPatch();
+  updateTab('APPLY_PRESET', { name });
+}
+
+for (const button of $$('[data-preset]')) button.addEventListener('click', () => {
+  applyPreset(button.dataset.preset);
 });
 
 for (const button of $$('[data-reset-section]')) button.addEventListener('click', (event) => {
@@ -182,9 +241,9 @@ for (const button of $$('[data-reset-section]')) button.addEventListener('click'
   resetSection(button.dataset.resetSection);
 });
 
-elements.remember.addEventListener('change', async () => {
-  try { render((await request('SET_SITE_MEMORY', { enabled: elements.remember.checked })).state); }
-  catch (error) { showError(error.message); }
+elements.remember.addEventListener('change', () => {
+  flushPatch();
+  updateTab('SET_SITE_MEMORY', { enabled: elements.remember.checked });
 });
 
 elements.reset.addEventListener('click', () => {
@@ -193,11 +252,10 @@ elements.reset.addEventListener('click', () => {
   schedulePatch(defaults);
 });
 
-elements.userPreset.addEventListener('change', async () => {
+elements.userPreset.addEventListener('change', () => {
   if (!elements.userPreset.value) return;
-  try { render((await request('APPLY_PRESET', { name: elements.userPreset.value })).state); }
-  catch (error) { showError(error.message); }
-  finally { elements.userPreset.value = ''; }
+  applyPreset(elements.userPreset.value);
+  elements.userPreset.value = '';
 });
 
 elements.savePreset.addEventListener('click', () => {
@@ -209,9 +267,9 @@ elements.savePresetForm.addEventListener('submit', async (event) => {
   const name = elements.presetName.value.trim();
   if (!name || !state?.active) return;
   try {
-    const response = await request('SAVE_USER_PRESET', { name, settings: state.settings });
-    userPresets = response.config.userPresets ?? {};
-    renderUserPresets();
+    flushPatch();
+    await requestTab('SAVE_TAB_PRESET', { name });
+    if (elements.presetName.value.trim() !== name) return;
     elements.presetName.value = '';
     elements.savePresetForm.hidden = true;
   } catch (error) { showError(error.message); }
@@ -219,9 +277,14 @@ elements.savePresetForm.addEventListener('submit', async (event) => {
 
 elements.options.addEventListener('click', () => chrome.runtime.openOptionsPage());
 
-Promise.all([request('GET_TAB_STATE'), refreshUserPresets()])
-  .then(([response]) => render(response.state))
+const initialState = request('GET_TAB_STATE')
+  .then((response) => render(response.state))
   .catch((error) => {
     const defaults = cloneDefaultSettings();
     render({ active: false, hostname: '', rememberForSite: false, settings: defaults, error: error.message });
   });
+
+watchConfig(renderSavedSettings).catch(async (error) => {
+  await initialState;
+  showError(error.message);
+});

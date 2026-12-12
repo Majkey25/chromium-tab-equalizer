@@ -1,5 +1,5 @@
-# Chromium Tab Equalizer v1.0.6
+# Chromium Tab Equalizer v1.0.7
 
-- Serialize tab updates and verify the current hostname before saving site settings.
-- Coalesce navigation events and prevent closed tabs from regaining stale state.
-- Reject oversized settings imports before reading the file while preserving existing saved settings.
+- Apply rapid mixer edits in order and save presets with the latest accepted settings.
+- Restore the previous mix when a settings write fails. Stop streams left over from a failed start.
+- Keep saved profiles and presets in sync across open views. Check tab sessions before removing profiles or replacing saved settings.

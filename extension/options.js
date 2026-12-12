@@ -1,3 +1,4 @@
+import { request, watchConfig } from './lib/client.js';
 import { MAX_IMPORT_BYTES } from './lib/settings.js';
 
 const $ = (selector) => document.querySelector(selector);
@@ -8,13 +9,6 @@ const presetCount = $('#preset-count');
 const messageEl = $('#message');
 const errorEl = $('#error');
 const importFile = $('#import-file');
-let config = { schemaVersion: 1, profiles: {}, userPresets: {}, preferences: {} };
-
-async function request(type, data = {}) {
-  const response = await chrome.runtime.sendMessage({ type, ...data });
-  if (!response?.ok) throw new Error(response?.error || 'Extension request failed.');
-  return response;
-}
 
 function setMessage(message = '', error = '') {
   messageEl.textContent = message;
@@ -27,15 +21,13 @@ function summary(settings) {
   return `${settings.preset || 'Custom'} · ${volume}% volume`;
 }
 
-function row(title, subtitle, onDelete) {
+function row(title, onDelete) {
   const wrapper = document.createElement('div');
   wrapper.className = 'row';
   const text = document.createElement('div');
   const strong = document.createElement('strong');
   strong.textContent = title;
-  const small = document.createElement('span');
-  small.textContent = subtitle;
-  text.append(strong, small);
+  text.append(strong, document.createElement('span'));
   const button = document.createElement('button');
   button.type = 'button';
   button.textContent = 'Delete';
@@ -44,35 +36,41 @@ function row(title, subtitle, onDelete) {
   return wrapper;
 }
 
-function render() {
-  profilesEl.replaceChildren();
-  presetsEl.replaceChildren();
-  const profiles = Object.entries(config.profiles).sort(([a], [b]) => a.localeCompare(b));
-  const presets = Object.entries(config.userPresets).sort(([a], [b]) => a.localeCompare(b));
-  profileCount.textContent = String(profiles.length);
-  presetCount.textContent = String(presets.length);
-
-  if (!profiles.length) {
-    const p = document.createElement('p'); p.className = 'empty'; p.textContent = 'No saved site profiles.'; profilesEl.append(p);
-  } else {
-    for (const [hostname, settings] of profiles) {
-      profilesEl.append(row(hostname, summary(settings), async () => {
-        try { config = (await request('DELETE_SITE_PROFILE', { hostname })).config; render(); setMessage(`Removed ${hostname}.`); }
-        catch (error) { setMessage('', error.message); }
-      }));
-    }
+function renderList(list, count, records, emptyText, onDelete) {
+  const names = Object.keys(records).sort((a, b) => a.localeCompare(b));
+  if (count.textContent !== String(names.length)) count.textContent = String(names.length);
+  if (!names.length) {
+    if (list.querySelector('.empty')) return;
+    const empty = document.createElement('p');
+    empty.className = 'empty';
+    empty.textContent = emptyText;
+    list.replaceChildren(empty);
+    return;
   }
 
-  if (!presets.length) {
-    const p = document.createElement('p'); p.className = 'empty'; p.textContent = 'No custom presets yet.'; presetsEl.append(p);
-  } else {
-    for (const [name, settings] of presets) {
-      presetsEl.append(row(name, summary(settings), async () => {
-        try { config = (await request('DELETE_USER_PRESET', { name })).config; render(); setMessage(`Removed preset ${name}.`); }
-        catch (error) { setMessage('', error.message); }
-      }));
-    }
+  // Keep focus on unchanged rows while other tabs save or remove settings.
+  const rows = new Map([...list.children].map(item => [item.querySelector('strong')?.textContent, item]));
+  for (const [name, item] of rows) {
+    if (name === undefined || !Object.hasOwn(records, name)) item.remove();
   }
+  for (const [index, name] of names.entries()) {
+    const item = rows.get(name) ?? row(name, () => onDelete(name));
+    const subtitle = item.querySelector('span');
+    const value = summary(records[name]);
+    if (subtitle.textContent !== value) subtitle.textContent = value;
+    if (list.children[index] !== item) list.insertBefore(item, list.children[index] ?? null);
+  }
+}
+
+function render(config) {
+  renderList(profilesEl, profileCount, config.profiles, 'No saved site profiles.', async (hostname) => {
+    try { await request('DELETE_SITE_PROFILE', { hostname }); setMessage(`Removed ${hostname}.`); }
+    catch (error) { setMessage('', error.message); }
+  });
+  renderList(presetsEl, presetCount, config.userPresets, 'No custom presets yet.', async (name) => {
+    try { await request('DELETE_USER_PRESET', { name }); setMessage(`Removed preset ${name}.`); }
+    catch (error) { setMessage('', error.message); }
+  });
 }
 
 $('#export').addEventListener('click', async () => {
@@ -98,8 +96,7 @@ importFile.addEventListener('change', async () => {
     if (file.size > MAX_IMPORT_BYTES) throw new RangeError('The file exceeds the 2 MiB limit.');
     const documentData = JSON.parse(await file.text());
     if (!confirm('Replace all saved site profiles and custom presets with this file?')) return;
-    config = (await request('IMPORT_SETTINGS', { document: documentData })).config;
-    render();
+    await request('IMPORT_SETTINGS', { document: documentData });
     setMessage('Settings imported.');
   } catch (error) { setMessage('', `Import failed: ${error.message}`); }
 });
@@ -107,12 +104,9 @@ importFile.addEventListener('change', async () => {
 $('#clear-all').addEventListener('click', async () => {
   if (!confirm('Delete all saved site profiles and custom presets?')) return;
   try {
-    config = (await request('IMPORT_SETTINGS', { document: { schemaVersion: 1, profiles: {}, userPresets: {}, preferences: {} } })).config;
-    render();
+    await request('IMPORT_SETTINGS', { document: { schemaVersion: 1, profiles: {}, userPresets: {}, preferences: {} } });
     setMessage('Saved data cleared.');
   } catch (error) { setMessage('', error.message); }
 });
 
-request('GET_OPTIONS_DATA')
-  .then((response) => { config = response.config; render(); })
-  .catch((error) => setMessage('', error.message));
+watchConfig(render).catch((error) => setMessage('', error.message));

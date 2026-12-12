@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.7 - 2026-12-12
+
+- Apply rapid mixer edits in order and save presets with the latest accepted settings.
+- Restore the previous mix when a settings write fails. Stop streams left over from a failed start.
+- Keep saved profiles and presets in sync across open views. Check tab sessions before removing profiles or replacing saved settings.
+
 ## 1.0.6 - 2026-10-22
 
 - Serialize tab updates and recheck the current hostname before saving site settings.

@@ -81,12 +81,15 @@ test('apply updates graph in place', () => {
   assert.equal(graph.monoGain.gain.value, 0);
 });
 
-test('an ended capture notifies the worker and a normal stop does not report failure', async (t) => {
+function makeStream() {
+  const track = { onended: null, stops: 0, stop() { this.stops += 1; } };
+  return { track, active: true, getTracks() { return [track]; } };
+}
+
+async function loadOffscreen(t, getUserMedia) {
   let listener;
-  let stops = 0;
-  let closes = 0;
+  const contexts = [];
   const messages = [];
-  const track = { onended: null, stop() { stops += 1; } };
   const previousChrome = globalThis.chrome;
   const previousContext = globalThis.AudioContext;
   const previousMedia = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices');
@@ -101,28 +104,124 @@ test('an ended capture notifies the worker and a normal stop does not report fai
     async sendMessage(message) { messages.push(message); }
   } };
   globalThis.AudioContext = class extends Context {
-    constructor() { super(); this.state = 'running'; }
-    createMediaStreamSource() { return new Node('source'); }
-    async close() { this.state = 'closed'; closes += 1; }
+    constructor() { super(); this.state = 'running'; contexts.push(this); }
+    createMediaStreamSource(stream) { stream.context = this; return new Node('source'); }
+    async close() { this.state = 'closed'; }
   };
-  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
-    async getUserMedia() { return { getTracks() { return [track]; } }; }
-  } });
-  await import('../extension/offscreen.js');
-  const request = (type) => new Promise(resolve => listener({ target: 'offscreen', type, tabId: 7, streamId: 'stream' }, {}, resolve));
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } });
+  await import(`../extension/offscreen.js?${t.name}`);
+  function request(type, tabId = 7, captureId = type === 'AUDIO_START' ? 'first' : undefined) {
+    const message = { target: 'offscreen', type, tabId, streamId: 'stream', captureId };
+    return new Promise(resolve => listener(message, {}, resolve));
+  }
+  return { request, contexts, messages };
+}
+
+test('capture status only matches a live graph and never disrupts a different capture', async (t) => {
+  const stream = makeStream();
+  const { request, contexts, messages } = await loadOffscreen(t, async () => stream);
+  assert.equal((await request('AUDIO_STATUS', 7, 'first')).active, false);
+  assert.equal(contexts.length, 0);
+  await request('AUDIO_START');
+  assert.equal((await request('AUDIO_STATUS', 7, 'stale')).active, false);
+  assert.equal((await request('AUDIO_STATUS', 8, 'first')).active, false);
+  assert.equal((await request('AUDIO_STATUS', 7, 'first')).active, true);
+  assert.equal(stream.track.stops, 0);
+  assert.deepEqual(messages, []);
+  await stream.context.close();
+  assert.equal((await request('AUDIO_STATUS', 7, 'first')).active, false);
+  assert.equal(stream.track.stops, 1);
+});
+
+test('a delayed end identifies the old capture and a normal stop does not report failure', async (t) => {
+  const first = makeStream();
+  const second = makeStream();
+  const streams = [first, second];
+  const { request, messages } = await loadOffscreen(t, async () => streams.shift());
   assert.equal((await request('AUDIO_START')).ok, true);
-  track.onended();
+  const closing = Promise.withResolvers();
+  t.mock.method(first.context, 'close', async () => {
+    first.context.state = 'closed';
+    await closing.promise;
+  });
+  first.track.onended();
+  assert.equal(first.track.stops, 1);
+  assert.equal(first.context.state, 'closed');
+  assert.equal((await request('AUDIO_STOP')).ok, true);
+  assert.equal((await request('AUDIO_START', 7, 'second')).ok, true);
+  closing.resolve();
   await new Promise(setImmediate);
-  assert.equal(stops, 1);
-  assert.equal(closes, 1);
   assert.equal(messages.length, 1);
   assert.equal(messages[0].type, 'AUDIO_FAILED');
   assert.equal(messages[0].tabId, 7);
+  assert.equal(messages[0].captureId, 'first');
   assert.match(messages[0].error, /capture ended/i);
-  assert.equal((await request('AUDIO_START')).ok, true);
+  assert.equal(second.track.stops, 0);
   assert.equal((await request('AUDIO_STOP')).ok, true);
-  assert.equal(track.onended, null);
+  assert.equal(second.track.onended, null);
   assert.equal(messages.length, 1);
-  assert.equal(stops, 2);
-  assert.equal(closes, 2);
+  assert.equal(second.track.stops, 1);
+  assert.equal(second.context.state, 'closed');
+});
+
+test('closing one tab during capture startup leaves the new tab on a running context', async (t) => {
+  const first = makeStream();
+  const second = makeStream();
+  const pending = Promise.withResolvers();
+  const acquiring = Promise.withResolvers();
+  const { request, messages } = await loadOffscreen(t, async () => {
+    if (!first.context) return first;
+    acquiring.resolve();
+    return pending.promise;
+  });
+  assert.equal((await request('AUDIO_START', 7)).ok, true);
+  const starting = request('AUDIO_START', 8);
+  await acquiring.promise;
+  assert.equal((await request('AUDIO_STATUS', 8, 'first')).active, false);
+  assert.equal((await request('AUDIO_STOP', 7)).ok, true);
+  pending.resolve(second);
+  assert.equal((await starting).ok, true);
+  assert.equal(first.track.stops, 1);
+  assert.equal(second.context.state, 'running');
+  assert.equal(second.track.stops, 0);
+  assert.equal((await request('AUDIO_STOP', 8)).ok, true);
+  assert.equal(second.track.stops, 1);
+  assert.equal(second.context.state, 'closed');
+  assert.deepEqual(messages, []);
+});
+
+test('failed graph setup releases the captured stream and the unused context', async (t) => {
+  const stream = makeStream();
+  const { request, contexts, messages } = await loadOffscreen(t, async () => stream);
+  t.mock.method(AudioContext.prototype, 'createMediaStreamSource', () => { throw new Error('No audio source'); });
+  const failed = await request('AUDIO_START');
+  assert.equal(failed.ok, false);
+  assert.match(failed.error, /No audio source/);
+  assert.equal(stream.track.stops, 1);
+  assert.equal(contexts[0].state, 'closed');
+  assert.equal(messages[0].captureId, 'first');
+});
+
+test('a stream delivered after stop cannot replace or stop a new capture of the same tab', async (t) => {
+  const late = makeStream();
+  const current = makeStream();
+  const acquiring = Promise.withResolvers();
+  const pending = Promise.withResolvers();
+  const { request } = await loadOffscreen(t, async () => {
+    acquiring.resolve();
+    return pending.promise;
+  });
+  const starting = request('AUDIO_START');
+  await acquiring.promise;
+  assert.equal((await request('AUDIO_STOP')).ok, true);
+  t.mock.method(navigator.mediaDevices, 'getUserMedia', async () => current);
+  assert.equal((await request('AUDIO_START', 7, 'second')).ok, true);
+  pending.resolve(late);
+  assert.equal((await starting).ok, false);
+  assert.equal((await request('AUDIO_STOP', 7, 'first')).ok, true);
+  assert.equal(late.track.stops, 1);
+  assert.equal(current.track.stops, 0);
+  assert.equal((await request('AUDIO_PATCH', 7, 'second')).ok, true);
+  assert.equal((await request('AUDIO_STOP')).ok, true);
+  assert.equal(current.track.stops, 1);
 });

@@ -10,15 +10,19 @@ async function ensureContext() {
   return audioContext;
 }
 
-async function destroyGraph(tabId) {
-  const record = graphs.get(tabId);
-  if (!record) return;
-  graphs.delete(tabId);
-  for (const track of record.stream.getTracks()) {
+function stopTracks(stream) {
+  for (const track of stream.getTracks()) {
     track.onended = null;
     track.stop();
   }
-  record.graph.destroy();
+}
+
+async function destroyGraph(tabId, captureId) {
+  const record = graphs.get(tabId);
+  if (!record || (captureId !== undefined && record.captureId !== captureId)) return;
+  graphs.delete(tabId);
+  if (record.stream) stopTracks(record.stream);
+  record.graph?.destroy();
   if (graphs.size === 0 && audioContext && audioContext.state !== 'closed') {
     const context = audioContext;
     audioContext = null;
@@ -26,8 +30,11 @@ async function destroyGraph(tabId) {
   }
 }
 
-async function startGraph({ tabId, streamId, settings }) {
+async function startGraph(tabId, { captureId, streamId, settings }) {
   await destroyGraph(tabId);
+  // Keep the shared context alive while this tab is still acquiring its stream.
+  const record = { captureId, stream: null, graph: null };
+  graphs.set(tabId, record);
   const context = await ensureContext();
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: {
@@ -38,14 +45,17 @@ async function startGraph({ tabId, streamId, settings }) {
     },
     video: false,
   });
+  if (graphs.get(tabId) !== record) {
+    stopTracks(stream);
+    throw new Error('Tab capture was canceled.');
+  }
+  record.stream = stream;
   const source = context.createMediaStreamSource(stream);
-  const graph = createAudioGraph(context, source, sanitizeSettings(settings));
-  const record = { stream, graph };
-  graphs.set(tabId, record);
+  record.graph = createAudioGraph(context, source, sanitizeSettings(settings));
   for (const track of stream.getTracks()) {
     track.onended = () => {
-      destroyGraph(tabId).finally(() => chrome.runtime.sendMessage({
-        type: 'AUDIO_FAILED', tabId, error: 'Tab audio capture ended. Enable processing again to restart.'
+      destroyGraph(tabId, captureId).finally(() => chrome.runtime.sendMessage({
+        type: 'AUDIO_FAILED', tabId, captureId, error: 'Tab audio capture ended. Enable processing again to restart.'
       })).catch(() => {});
     };
   }
@@ -57,17 +67,24 @@ async function handleMessage(message) {
   switch (message.type) {
     case 'AUDIO_START':
       if (!message.streamId) throw new Error('Missing tab capture stream ID.');
-      await startGraph({ tabId, streamId: message.streamId, settings: message.settings });
+      await startGraph(tabId, message);
       break;
+    case 'AUDIO_STATUS':
     case 'AUDIO_PATCH':
     case 'AUDIO_REPLACE': {
       const record = graphs.get(tabId);
-      if (!record) throw new Error('No live audio graph exists for this tab.');
+      const matches = record?.graph && record.captureId === message.captureId;
+      const active = Boolean(matches && record.stream.active && record.graph.context.state !== 'closed');
+      if (message.type === 'AUDIO_STATUS') {
+        if (matches && !active) await destroyGraph(tabId, message.captureId);
+        return { ok: true, active };
+      }
+      if (!active) throw new Error('No live audio graph exists for this tab.');
       record.graph.apply(sanitizeSettings(message.settings));
       break;
     }
     case 'AUDIO_STOP':
-      await destroyGraph(tabId);
+      await destroyGraph(tabId, message.captureId);
       break;
     default:
       throw new Error(`Unknown audio message: ${message.type}`);
@@ -77,11 +94,11 @@ async function handleMessage(message) {
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message?.target !== 'offscreen') return false;
   handleMessage(message)
-    .then(() => sendResponse({ ok: true }))
+    .then((response) => sendResponse(response ?? { ok: true }))
     .catch(async (error) => {
       const tabId = Number(message.tabId);
-      if (Number.isInteger(tabId)) await destroyGraph(tabId).catch(() => {});
-      chrome.runtime.sendMessage({ type: 'AUDIO_FAILED', tabId, error: error.message }).catch(() => {});
+      if (Number.isInteger(tabId)) await destroyGraph(tabId, message.captureId).catch(() => {});
+      chrome.runtime.sendMessage({ type: 'AUDIO_FAILED', tabId, captureId: message.captureId, error: error.message }).catch(() => {});
       sendResponse({ ok: false, error: error.message });
     });
   return true;

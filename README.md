@@ -89,11 +89,19 @@ Temporary changes live in `chrome.storage.session` and disappear with the browse
 
 ## Audio path
 
-For each active tab:
+Use **Bypass** to compare a preset with the dry signal at the same master setting. A muted tab stays quiet because both routes share the output controls.
 
-```text
-Tab capture -> preamp -> 10-band EQ -> compressor -> mono/stereo + balance -> master volume -> limiter -> output
+```mermaid
+flowchart TD
+    Tab["Captured tab"] --> Gain["Preamp and 10-band EQ"]
+    Gain --> Dynamics["Compressor"]
+    Dynamics --> Stereo["Mono or stereo, then balance"]
+    Stereo --> Master["Master volume"]
+    Tab -->|Bypass| Master
+    Master --> Limit["Limiter and output"]
 ```
+
+[The audio engine](extension/lib/audio-engine.js) switches the gains of the two paths when you toggle bypass.
 
 Bypass keeps the capture alive but routes the source around EQ/compressor processing through master volume and limiter. Disable stops the capture stream and tears down the tab graph.
 

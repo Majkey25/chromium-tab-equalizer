@@ -1,9 +1,12 @@
-name: Bug report
-description: Report a reproducible problem with the extension
+name: "Bug report"
+description: "Report a reproducible problem"
 title: "[Bug]: "
 labels:
   - bug
 body:
+  - type: markdown
+    attributes:
+      value: "Search existing issues first. Use a small reproducible example and remove private data. For sensitive reports, follow CONTRIBUTING.md instead of posting details here."
   - type: markdown
     attributes:
       value: |
@@ -12,7 +15,7 @@ body:
     id: extension-version
     attributes:
       label: Extension version
-      description: Example: 1.0.2
+      description: "Example: 1.0.2"
       placeholder: 1.0.2
     validations:
       required: true

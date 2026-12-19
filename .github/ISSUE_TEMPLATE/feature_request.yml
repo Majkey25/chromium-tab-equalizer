@@ -1,9 +1,12 @@
-name: Feature request
-description: Suggest a focused improvement to Chromium Tab Equalizer
+name: "Feature proposal"
+description: "Propose one improvement and its acceptance check"
 title: "[Feature]: "
 labels:
   - enhancement
 body:
+  - type: markdown
+    attributes:
+      value: "Describe the problem before suggesting an implementation. For a substantial change, agree on scope with a maintainer before starting work."
   - type: markdown
     attributes:
       value: |

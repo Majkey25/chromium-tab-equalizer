@@ -2,6 +2,7 @@ name: "Feature proposal"
 description: "Propose one improvement and its acceptance check"
 title: "[Feature]: "
 labels:
+  - enhancement
 body:
   - type: markdown
     attributes:

@@ -2,6 +2,7 @@ name: "Bug report"
 description: "Report a reproducible problem"
 title: "[Bug]: "
 labels:
+  - bug
 body:
   - type: markdown
     attributes:
@@ -14,7 +15,7 @@ body:
     id: extension-version
     attributes:
       label: Extension version
-      description: Example: 1.0.2
+      description: "Example: 1.0.2"
       placeholder: 1.0.2
     validations:
       required: true

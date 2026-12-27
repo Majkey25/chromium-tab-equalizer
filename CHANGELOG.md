@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.8 - 2026-12-27
+
+- Keep local hosts such as constructor on temporary settings unless you explicitly save a site profile. You can also save and apply custom presets named constructor or toString.
+
 ## 1.0.7 - 2026-12-12
 
 - Apply rapid mixer edits in order and save presets with the latest accepted settings.

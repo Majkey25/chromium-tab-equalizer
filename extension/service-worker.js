@@ -157,7 +157,7 @@ function inactiveState(tab, config, error = null) {
   let rememberForSite = false;
   if (isSupportedUrl(tab?.url)) {
     hostname = normalizeHostname(tab.url);
-    if (config.profiles[hostname]) {
+    if (Object.hasOwn(config.profiles, hostname)) {
       settings = sanitizeSettings(config.profiles[hostname]);
       rememberForSite = true;
     }
@@ -302,10 +302,10 @@ async function setSiteMemory(tab, state, enabled) {
   const next = { ...state, rememberForSite: enabled };
   await writeTabState(tab.id, next);
   try {
-    await updateConfig(async ({ profiles }) => {
+    await updateConfig(async (config) => {
       await requireCurrentHostname(tab.id, state.hostname);
-      if (enabled) profiles[state.hostname] = sanitizeSettings(state.settings);
-      else delete profiles[state.hostname];
+      if (enabled) config.profiles = { ...config.profiles, [state.hostname]: sanitizeSettings(state.settings) };
+      else delete config.profiles[state.hostname];
     }, { mayRemoveProfiles: !enabled });
   } catch (error) {
     await writeTabState(tab.id, state);
@@ -325,9 +325,9 @@ async function requireCurrentHostname(tabId, hostname, origin) {
 async function applyNamedPreset(tab, state, name) {
   const config = await readConfig();
   let settings;
-  if (name in BUILT_IN_PRESETS) {
+  if (Object.hasOwn(BUILT_IN_PRESETS, name)) {
     settings = applyPreset(name, state.settings);
-  } else if (config.userPresets[name]) {
+  } else if (Object.hasOwn(config.userPresets, name)) {
     settings = applyUserPreset(name, config.userPresets[name], state.settings);
   } else {
     throw new Error(`Preset not found: ${name}`);
@@ -338,13 +338,13 @@ async function applyNamedPreset(tab, state, name) {
 async function saveUserPreset(name, settings) {
   const cleanName = String(name ?? '').trim().slice(0, 80);
   if (!cleanName) throw new Error('Preset name is required.');
-  if (cleanName in BUILT_IN_PRESETS) throw new Error('Choose a name different from a built-in preset.');
+  if (Object.hasOwn(BUILT_IN_PRESETS, cleanName)) throw new Error('Choose a name different from a built-in preset.');
   const snapshot = sanitizeSettings(settings);
   snapshot.enabled = false;
   snapshot.muted = false;
   snapshot.bypass = false;
   snapshot.preset = cleanName;
-  return updateConfig(({ userPresets }) => { userPresets[cleanName] = snapshot; });
+  return updateConfig((config) => { config.userPresets = { ...config.userPresets, [cleanName]: snapshot }; });
 }
 
 async function handleMessage(message, sender) {

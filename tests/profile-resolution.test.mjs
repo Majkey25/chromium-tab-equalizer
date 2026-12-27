@@ -48,3 +48,12 @@ test('normalizes valid IPv6 URLs and stored hosts without accepting ports or mal
     assert.throws(() => normalizeHostname(host), /hostname/);
   }
 });
+
+test('local host names use only saved site entries, even if they match an inherited property', () => {
+  const url = 'http://constructor/';
+  const temporaryAfterNavigation = { hostname: 'constructor', settings: { volume: 0.6 } };
+  assert.equal(resolveNavigationSettings({ url, temporaryAfterNavigation }).source, 'temporary');
+  const saved = resolveNavigationSettings({ url, profiles: { constructor: { volume: 0.4 } } });
+  assert.equal(saved.source, 'site');
+  assert.equal(saved.settings.volume, 0.4);
+});

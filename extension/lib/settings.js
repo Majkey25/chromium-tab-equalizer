@@ -80,7 +80,7 @@ export function applyUserPreset(name, preset, current = {}) {
 }
 
 export function applyPreset(name, current = {}) {
-  if (!(name in BUILT_IN_PRESETS)) return sanitizeSettings(current);
+  if (!Object.hasOwn(BUILT_IN_PRESETS, name)) return sanitizeSettings(current);
   const live = sanitizeSettings(current);
   const defaults = cloneDefaultSettings();
   const patch = BUILT_IN_PRESETS[name];
@@ -97,14 +97,10 @@ export function applyPreset(name, current = {}) {
 
 function sanitizeRecord(record, label) {
   if (!isObject(record)) throw new TypeError(`${label} must be an object`);
-  const names = Object.keys(record);
-  const output = {};
-  for (const name of names) {
-    const settings = record[name];
+  return Object.fromEntries(Object.entries(record).map(([name, settings]) => {
     if (!isObject(settings)) throw new TypeError(`${label}.${name} must be an object`);
-    output[name] = sanitizeSettings(settings);
-  }
-  return output;
+    return [name, sanitizeSettings(settings)];
+  }));
 }
 
 export function sanitizeConfig(value) {

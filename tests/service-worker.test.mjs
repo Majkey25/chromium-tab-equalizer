@@ -921,3 +921,41 @@ test('removal, stop and audio failure finish after an in-flight popup patch', as
     if (close !== 'AUDIO_FAILED') assert.equal(session.has('tab:7'), false, close);
   }
 });
+
+test('an inherited name cannot opt a local host into site memory', async () => {
+  tab.url = 'http://constructor/audio';
+  const inactive = await request('GET_TAB_STATE');
+  assert.equal(inactive.state.rememberForSite, false);
+  const started = await request('START_TAB');
+  assert.equal(started.state.rememberForSite, false);
+  assert.deepEqual(config.profiles, {});
+});
+
+test('custom presets can use inherited names without selecting a built-in', async () => {
+  const { state } = await request('START_TAB');
+  const origin = { tabId: state.tabId, hostname: state.hostname };
+  assert.equal((await request('SAVE_TAB_PRESET', { origin, name: 'Flat' })).ok, false);
+  assert.equal((await request('APPLY_PRESET', { origin, name: 'constructor' })).ok, false);
+  for (const name of ['constructor', 'toString', '__proto__']) {
+    await request('PATCH_TAB_SETTINGS', { origin, patch: { preamp: -3 } });
+    const saved = await request('SAVE_TAB_PRESET', { origin, name });
+    assert.equal(saved.ok, true, saved.error);
+    assert.ok(Object.hasOwn(config.userPresets, name));
+    await request('APPLY_PRESET', { origin, name: 'Flat' });
+    const restored = await request('APPLY_PRESET', { origin, name });
+    assert.equal(restored.ok, true, restored.error);
+    assert.equal(restored.state.settings.preamp, -3);
+  }
+});
+
+test('explicit site memory round-trips a hostname that matches an object accessor', async () => {
+  tab.url = 'http://__proto__/audio';
+  const started = await request('START_TAB');
+  assert.equal(started.state.rememberForSite, false);
+  assert.equal((await request('SET_SITE_MEMORY', { enabled: true })).ok, true);
+  assert.ok(Object.hasOwn(config.profiles, '__proto__'));
+  assert.equal((await request('PATCH_TAB_SETTINGS', { patch: { volume: 0.41 } })).ok, true);
+  const stopped = await request('STOP_TAB');
+  assert.equal(stopped.state.settings.volume, 0.41);
+  assert.equal(stopped.state.rememberForSite, true);
+});

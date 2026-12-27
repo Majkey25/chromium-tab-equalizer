@@ -28,7 +28,7 @@ export function normalizeHostname(value) {
 
 export function resolveNavigationSettings({ url, profiles = {}, temporaryAfterNavigation = null }) {
   const hostname = normalizeHostname(url);
-  if (profiles && typeof profiles === 'object' && !Array.isArray(profiles) && profiles[hostname]) {
+  if (profiles && typeof profiles === 'object' && !Array.isArray(profiles) && Object.hasOwn(profiles, hostname)) {
     return { hostname, source: 'site', settings: sanitizeSettings(profiles[hostname]) };
   }
   if (

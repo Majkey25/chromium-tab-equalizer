@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.9 - 2026-12-28
+
+- Load large collections of site profiles and presets faster. Each tab still has independent EQ and compressor settings.
+
 ## 1.0.8 - 2026-12-27
 
 - Keep local hosts such as constructor on temporary settings unless you explicitly save a site profile. You can also save and apply custom presets named constructor or toString.

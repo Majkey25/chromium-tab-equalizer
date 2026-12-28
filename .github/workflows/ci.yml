@@ -27,7 +27,7 @@ jobs:
       - name: Unit tests
         run: npm run test:unit
       - name: Install Chromium for Testing
-        run: npx --yes playwright@1.65.1 install --with-deps chromium
+        run: npx --yes playwright@1.65.1 install --with-deps --no-shell chromium
       - name: Resolve Chromium executable
         id: browser
         shell: bash

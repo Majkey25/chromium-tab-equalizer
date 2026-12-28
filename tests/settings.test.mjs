@@ -3,12 +3,29 @@ import assert from 'node:assert/strict';
 import {
   EQ_BANDS,
   BUILT_IN_PRESETS,
+  DEFAULT_SETTINGS,
+  cloneDefaultSettings,
   applyPreset,
   applyUserPreset,
   sanitizeSettings,
   validateImportDocument,
   MAX_IMPORT_BYTES,
 } from '../extension/lib/settings.js';
+
+test('settings own their EQ and compressor without sharing mutable defaults', () => {
+  const first = cloneDefaultSettings();
+  const second = cloneDefaultSettings();
+  assert.deepEqual(first, DEFAULT_SETTINGS);
+  assert.deepEqual(Object.keys(first.eq).map(Number), EQ_BANDS);
+  first.volume = 0.3;
+  first.eq[125] = 4;
+  first.compressor.enabled = true;
+  assert.deepEqual(second, DEFAULT_SETTINGS);
+  assert.deepEqual(cloneDefaultSettings(), DEFAULT_SETTINGS);
+  assert.ok(Object.isFrozen(DEFAULT_SETTINGS));
+  assert.ok(Object.isFrozen(DEFAULT_SETTINGS.eq));
+  assert.ok(Object.isFrozen(DEFAULT_SETTINGS.compressor));
+});
 
 test('sanitizes control ranges and all ten EQ bands', () => {
   assert.deepEqual(EQ_BANDS, [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]);

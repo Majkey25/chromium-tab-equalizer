@@ -1,4 +1,8 @@
-export const EQ_BANDS = Object.freeze([31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]);
+function flatEq() {
+  return { 31: 0, 62: 0, 125: 0, 250: 0, 500: 0, 1000: 0, 2000: 0, 4000: 0, 8000: 0, 16000: 0 };
+}
+
+export const EQ_BANDS = Object.freeze(Object.keys(flatEq()).map(Number));
 export const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
 
 const BOOLEAN_KEYS = ['enabled', 'muted', 'bypass', 'mono', 'limiter'];
@@ -19,7 +23,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   mono: false,
   compressor: Object.freeze({ enabled: false, threshold: -24, ratio: 4 }),
   limiter: true,
-  eq: Object.freeze(Object.fromEntries(EQ_BANDS.map((hz) => [hz, 0]))),
+  eq: Object.freeze(flatEq()),
   preset: 'Flat',
 });
 
@@ -36,7 +40,7 @@ export const BUILT_IN_PRESETS = Object.freeze({
 });
 
 export function cloneDefaultSettings() {
-  return structuredClone(DEFAULT_SETTINGS);
+  return { ...DEFAULT_SETTINGS, compressor: { ...DEFAULT_SETTINGS.compressor }, eq: flatEq() };
 }
 
 export function sanitizeSettings(input = {}) {

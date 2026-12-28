@@ -1,3 +1,3 @@
-# Chromium Tab Equalizer v1.0.8
+# Chromium Tab Equalizer v1.0.9
 
-- Keep local hosts such as constructor on temporary settings unless you explicitly save a site profile. You can also save and apply custom presets named constructor or toString.
+- Load large collections of site profiles and presets faster. Each tab still has independent EQ and compressor settings.

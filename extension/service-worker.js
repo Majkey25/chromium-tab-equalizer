@@ -323,16 +323,14 @@ async function requireCurrentHostname(tabId, hostname, origin) {
 }
 
 async function applyNamedPreset(tab, state, name) {
-  const config = await readConfig();
-  let settings;
   if (Object.hasOwn(BUILT_IN_PRESETS, name)) {
-    settings = applyPreset(name, state.settings);
-  } else if (Object.hasOwn(config.userPresets, name)) {
-    settings = applyUserPreset(name, config.userPresets[name], state.settings);
-  } else {
-    throw new Error(`Preset not found: ${name}`);
+    // Fail before changing audio if the saved site config cannot be read.
+    if (state.rememberForSite) await readConfig();
+    return patchTab(tab, state, applyPreset(name, state.settings));
   }
-  return patchTab(tab, state, settings);
+  const { userPresets } = await readConfig();
+  if (!Object.hasOwn(userPresets, name)) throw new Error(`Preset not found: ${name}`);
+  return patchTab(tab, state, applyUserPreset(name, userPresets[name], state.settings));
 }
 
 async function saveUserPreset(name, settings) {

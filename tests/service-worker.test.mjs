@@ -656,6 +656,29 @@ async function checkRejectedEdit(t, area) {
   assert.deepEqual(config.userPresets, {});
 }
 
+test('a temporary built-in preset updates the mix without reading local config', async () => {
+  const settings = { ...cloneDefaultSettings(), enabled: true, volume: 0.42 };
+  seedActiveSession({ active: true, hostname: 'fixture.invalid', rememberForSite: false, settings });
+  config.userPresets.Night = { volume: 0.81 };
+  const reply = await request('APPLY_PRESET', { name: 'Night' });
+  assert.equal(reply.ok, true, reply.error);
+  assert.equal(localReads, 0);
+  assert.equal(reply.state.settings.volume, 0.42);
+  assert.equal(reply.state.settings.compressor.enabled, true);
+  assert.deepEqual(session.get('tab:7'), reply.state);
+  assert.deepEqual(audioMessages.map(m => m.type), ['AUDIO_PATCH']);
+});
+
+test('a failed config read stops a remembered preset before changing audio', async (t) => {
+  config.profiles['fixture.invalid'] = { volume: 0.42 };
+  const { state } = await request('START_TAB');
+  t.mock.method(chrome.storage.local, 'get', async () => { throw new Error('Local read failed'); });
+  const reply = await request('APPLY_PRESET', { name: 'Night' });
+  assert.deepEqual(reply, { ok: false, error: 'Local read failed' });
+  assert.deepEqual(session.get('tab:7'), state);
+  assert.deepEqual(audioMessages.map(m => m.type), ['AUDIO_START']);
+});
+
 test('a failed preset rollback stops only the affected capture until explicit enable', async (t) => {
   const { state } = await request('START_TAB');
   t.mock.method(chrome.storage.session, 'set', async () => { throw new Error('Session write failed'); }, { times: 1 });

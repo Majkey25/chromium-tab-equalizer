@@ -1,3 +1,3 @@
-# Chromium Tab Equalizer v1.0.9
+# Chromium Tab Equalizer v1.0.10
 
-- Load large collections of site profiles and presets faster. Each tab still has independent EQ and compressor settings.
+- Apply temporary built-in presets faster when you have many saved profiles. Custom presets and site settings stay unchanged.

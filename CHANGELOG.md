@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.10 - 2026-12-29
+
+- Apply a temporary built-in preset without loading saved profiles and custom presets.
+
 ## 1.0.9 - 2026-12-28
 
 - Load large collections of site profiles and presets faster. Each tab still has independent EQ and compressor settings.
